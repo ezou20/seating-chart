@@ -1,0 +1,9 @@
+node_modules
+dist
+*.tsbuildinfo
+.DS_Store
+# Private guest data: never commit or deploy these.
+public/guest-list*.csv
+public/restore*
+*.csv
+*.xlsx
