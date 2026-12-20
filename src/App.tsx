@@ -7,10 +7,12 @@ import GuestSidebar from './GuestSidebar'
 import FloorPlan from './FloorPlan'
 import Toolbar, { type SaveState } from './Toolbar'
 import PrintView from './PrintView'
+import DraftsPanel from './DraftsPanel'
+import { loadDrafts, saveDrafts, planKey, type Draft } from './drafts'
 import { parseGuestFile } from './importGuests'
 import { compareGuests } from './grouping'
 import { loadSaved, save, clearSaved } from './storage'
-import { seatIndexOf, seatKey, seatPos } from './geometry'
+import { seatIndexOf, seatKey, seatPos, tableExtent, VIEW_H, VIEW_W } from './geometry'
 import { FURNITURE, FURNITURE_BY_ID, type FurnitureId } from './furniture'
 import type { Guest, Plan, Table } from './types'
 
@@ -65,6 +67,58 @@ export default function App() {
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [notice, setNotice] = useState<string | null>(null)
   const [activeGuestId, setActiveGuestId] = useState<string | null>(null)
+
+  // ---- drafts: named snapshots of the plan you can restore later ----
+  const [drafts, setDrafts] = useState<Draft[]>(loadDrafts)
+  const [draftsOpen, setDraftsOpen] = useState(false)
+  const draftsRef = useRef(drafts)
+  draftsRef.current = drafts
+
+  const addDraft = useCallback((name: string, auto: boolean) => {
+    const p = latest.current.plan
+    const at = Date.now()
+    const label = name || `${auto ? 'Auto' : 'Draft'} ${new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+    const r = saveDrafts([...draftsRef.current, { id: `d${at}-${Math.random().toString(36).slice(2, 6)}`, name: label, at, auto, plan: p }])
+    draftsRef.current = r.drafts
+    setDrafts(r.drafts)
+    if (!r.ok) setNotice("⚠ Couldn't save the draft — browser storage is full")
+    return r.ok
+  }, [])
+
+  // Every 5 minutes, snapshot the plan if it changed since the newest draft.
+  useEffect(() => {
+    const t = setInterval(() => {
+      const p = latest.current.plan
+      if (!p.tables.length && !Object.keys(p.assignments).length) return
+      const newest = draftsRef.current[0]
+      if (!newest || planKey(newest.plan) !== planKey(p)) addDraft('', true)
+    }, 5 * 60 * 1000)
+    return () => clearInterval(t)
+  }, [addDraft])
+
+  const restoreDraft = (d: Draft) => {
+    if (!confirm(`Restore “${d.name}”? Your current plan will be saved as a draft first.`)) return
+    addDraft('Before restoring “' + d.name + '”', true)
+    const have = new Set(latest.current.guests.map((g) => g.id))
+    const entries = Object.entries(d.plan.assignments)
+    const kept = entries.filter(([id]) => have.has(id))
+    setPlan({ tables: d.plan.tables, assignments: Object.fromEntries(kept) })
+    setSelectedIds(new Set())
+    setActiveGuestId(null)
+    setDraftsOpen(false)
+    setNotice(
+      kept.length < entries.length
+        ? `Restored “${d.name}” — ${entries.length - kept.length} guest(s) from it aren't on the current guest list, so they were left unseated.`
+        : `Restored “${d.name}”`,
+    )
+  }
+
+  const deleteDraft = (d: Draft) => {
+    if (!confirm(`Delete “${d.name}”?`)) return
+    const r = saveDrafts(draftsRef.current.filter((x) => x.id !== d.id))
+    draftsRef.current = r.drafts
+    setDrafts(r.drafts)
+  }
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
@@ -166,21 +220,28 @@ export default function App() {
   const accepted = useMemo(() => guests.filter((g) => g.rsvp === 'accepted'), [guests])
   const acceptedUnseated = accepted.filter((g) => !plan.assignments[g.id]).length
 
+  const centerRef = useRef<(() => { x: number; y: number }) | null>(null)
+
   const addTable = (type: FurnitureId) => {
     const f = FURNITURE_BY_ID[type]
     if (used[type] >= f.available) return
-    const n = plan.tables.length
     const name =
       f.seats > 0 && type !== 'sweetheart'
         ? `Table ${plan.tables.reduce((m, x) => Math.max(m, Number(/^Table (\d+)$/.exec(x.name)?.[1] ?? 0)), 0) + 1}`
         : used[type] ? `${f.label} ${used[type] + 1}` : f.label
+    // Drop it in the middle of what's on screen, nudging along a diagonal so new tables don't stack.
+    const c = centerRef.current?.() ?? { x: 1250, y: 700 }
+    const r = tableExtent({ type })
+    const at = { x: c.x, y: c.y }
+    while (plan.tables.some((o) => Math.hypot(o.x - at.x, o.y - at.y) < 40)) { at.x += 50; at.y += 50 }
+    at.x = Math.min(VIEW_W - r, Math.max(r, at.x))
+    at.y = Math.min(VIEW_H - r, Math.max(r, at.y))
     const t: Table = {
       id: crypto.randomUUID().slice(0, 8),
       name,
       type,
-      // Drop new furniture into the ballroom's right-hand hall, fanned out so they don't stack.
-      x: 1300 + (n % 3) * 190,
-      y: 300 + (Math.floor(n / 3) % 7) * 190,
+      x: at.x,
+      y: at.y,
       seats: f.seats,
       rotation: 0,
     }
@@ -219,6 +280,29 @@ export default function App() {
     })
   }
 
+  /** Swap a table's furniture type (e.g. round ↔ rectangle), keeping its name, spot and guests. */
+  const switchType = (id: string, type: FurnitureId) => {
+    const cur = plan.tables.find((t) => t.id === id)
+    const to = FURNITURE_BY_ID[type]
+    if (!cur || cur.type === type || to.seats === 0 || used[type] >= to.available) return
+    // Keep the seat count where it fits; otherwise shrink to the new table's capacity.
+    const seats = Math.min(cur.seats, to.seats)
+    const dropped = Object.entries(plan.assignments)
+      .filter(([, k]) => k.startsWith(`${id}:`) && seatIndexOf(k) >= seats)
+      .map(([gid]) => guestById.get(gid))
+      .filter((g): g is Guest => !!g)
+    setPlan((p) => ({
+      tables: p.tables.map((t) => (t.id === id ? { ...t, type, seats } : t)),
+      assignments: Object.fromEntries(
+        Object.entries(p.assignments).filter(([, k]) => !(k.startsWith(`${id}:`) && seatIndexOf(k) >= seats)),
+      ),
+    }))
+    setNotice(
+      `${cur.name}: ${FURNITURE_BY_ID[cur.type].label} → ${to.label} (${seats} seats)` +
+        (dropped.length ? ` — unseated ${dropped.map((g) => `${g.firstName} ${g.lastName}`).join(', ')}` : ''),
+    )
+  }
+
   const deleteSelected = useCallback(() => {
     setPlan((p) => ({
       tables: p.tables.filter((t) => !selectedIds.has(t.id)),
@@ -230,7 +314,8 @@ export default function App() {
   }, [selectedIds])
 
   const unseatAll = () => {
-    if (Object.keys(plan.assignments).length && confirm('Remove every guest from their seat?')) {
+    if (Object.keys(plan.assignments).length && confirm('Remove every guest from their seat? (A draft is saved first, so you can undo this from Drafts.)')) {
+      addDraft('Before unseating everyone', true)
       setPlan((p) => ({ ...p, assignments: {} }))
     }
   }
@@ -443,8 +528,10 @@ export default function App() {
             acceptedUnseated={acceptedUnseated}
             onAdd={addTable}
             onChange={changeTable}
+            onSwitchType={switchType}
             onDelete={deleteSelected}
             onClearSeating={unseatAll}
+            onOpenDrafts={() => setDraftsOpen(true)}
             onExportPdf={exportPdf}
             saveState={saveState}
           />
@@ -457,9 +544,28 @@ export default function App() {
             onUnseat={unseat}
             activeGuestId={activeGuestId}
             onActiveGuest={setActiveGuestId}
+            centerRef={centerRef}
+            onRename={(id) => {
+              setSelectedIds(new Set([id]))
+              // Wait a tick so the toolbar has rendered the name box for this table.
+              setTimeout(() => {
+                const el = document.getElementById('table-name-input') as HTMLInputElement | null
+                el?.focus()
+                el?.select()
+              }, 0)
+            }}
           />
         </main>
       </div>
+      {draftsOpen && (
+        <DraftsPanel
+          drafts={drafts}
+          onSave={(n) => addDraft(n, false) && setNotice('Draft saved')}
+          onRestore={restoreDraft}
+          onDelete={deleteDraft}
+          onClose={() => setDraftsOpen(false)}
+        />
+      )}
       {notice && <div className="toast" role="status">{notice}</div>}
       <PrintView
         plan={plan}

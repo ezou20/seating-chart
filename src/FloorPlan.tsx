@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { useDroppable } from '@dnd-kit/core'
+import { useDndContext, useDroppable } from '@dnd-kit/core'
 import Seat from './Seat'
 import TableDetail from './TableDetail'
 import type { Guest, Table } from './types'
@@ -17,6 +17,10 @@ interface Props {
   onUnseat: (guestId: string) => void
   activeGuestId: string | null
   onActiveGuest: (id: string | null) => void
+  /** FloorPlan fills this with a function returning the plan point at the middle of the visible canvas. */
+  centerRef: React.MutableRefObject<(() => { x: number; y: number }) | null>
+  /** Called when a table is double-clicked, to start renaming it. */
+  onRename: (id: string) => void
 }
 
 const MIN_ZOOM = 0.2
@@ -37,9 +41,12 @@ function TableDrop({ id, f }: { id: string; f: FurnitureType }) {
   )
 }
 
+/** Keep a centred popup (half-width `half`) inside the canvas instead of spilling off an edge. */
+const clampX = (x: number, width: number, half: number) => Math.min(width - half, Math.max(half, x))
+
 interface Inspect { key: string; x: number; top: number; bottom: number }
 
-export default function FloorPlan({ tables, seatMap, selectedIds, onSelect, onMove, onUnseat, activeGuestId, onActiveGuest }: Props) {
+export default function FloorPlan({ tables, seatMap, selectedIds, onSelect, onMove, onUnseat, activeGuestId, onActiveGuest, centerRef, onRename }: Props) {
   const svgRef = useRef<SVGSVGElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   // A table drag moves every selected table by the same offset.
@@ -49,6 +56,7 @@ export default function FloorPlan({ tables, seatMap, selectedIds, onSelect, onMo
   const wrapRef = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(START_ZOOM)
   const [inspect, setInspect] = useState<Inspect | null>(null)
+  const dragging = useDndContext().active !== null
 
   // Selecting a single table opens its zoomed-in panel; closing it hides it until another table is picked.
   const [dismissed, setDismissed] = useState<string | null>(null)
@@ -61,11 +69,20 @@ export default function FloorPlan({ tables, seatMap, selectedIds, onSelect, onMo
   const openInspect = (key: string, el: Element) => {
     const w = wrapRef.current!.getBoundingClientRect()
     const r = el.getBoundingClientRect()
-    setInspect({ key, x: r.left + r.width / 2 - w.left, top: r.top - w.top, bottom: r.bottom - w.top })
+    setInspect({ key, x: clampX(r.left + r.width / 2 - w.left, w.width, 150), top: r.top - w.top, bottom: r.bottom - w.top })
+  }
+
+  // Hovering a seat shows the guest's full name straight away (the browser's own tooltip is slow).
+  const [hover, setHover] = useState<{ name: string; x: number; top: number } | null>(null)
+  const onHoverSeat = (guest: Guest | undefined, el: Element | null) => {
+    if (!guest || !el || dragging) return setHover(null)
+    const w = wrapRef.current!.getBoundingClientRect()
+    const r = el.getBoundingClientRect()
+    setHover({ name: `${guest.firstName} ${guest.lastName}`, x: clampX(r.left + r.width / 2 - w.left, w.width, 90), top: r.top - w.top })
   }
 
   // The card is positioned in screen space, so close it whenever the plan moves under it.
-  useEffect(() => setInspect(null), [zoom])
+  useEffect(() => { setInspect(null); setHover(null) }, [zoom])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setInspect(null)
     window.addEventListener('keydown', onKey)
@@ -80,6 +97,15 @@ export default function FloorPlan({ tables, seatMap, selectedIds, onSelect, onMo
   }, [])
 
   const zoomRef = useRef(START_ZOOM)
+
+  centerRef.current = () => {
+    const el = scrollRef.current!
+    const z = zoomRef.current
+    return {
+      x: Math.min(VIEW_W, Math.max(0, (el.scrollLeft + el.clientWidth / 2) / z)),
+      y: Math.min(VIEW_H, Math.max(0, (el.scrollTop + el.clientHeight / 2) / z)),
+    }
+  }
 
   /** Zoom to `next`, keeping the plan point under (clientX, clientY) fixed on screen. */
   const zoomAt = useCallback((next: number, clientX?: number, clientY?: number) => {
@@ -248,7 +274,7 @@ export default function FloorPlan({ tables, seatMap, selectedIds, onSelect, onMo
 
   return (
     <div className="floor-wrap" ref={wrapRef}>
-      <div className="floor-scroll" ref={scrollRef} onScroll={() => setInspect(null)}>
+      <div className="floor-scroll" ref={scrollRef} onScroll={() => { setInspect(null); setHover(null) }}>
         <svg
           ref={svgRef}
           className="floor"
@@ -277,14 +303,16 @@ export default function FloorPlan({ tables, seatMap, selectedIds, onSelect, onMo
                     onPointerMove={move}
                     onPointerUp={endMove}
                     onPointerCancel={endMove}
+                    onDoubleClick={() => onRename(t.id)}
                   >
+                    <title>{`${t.name}${t.seats ? ` — ${Object.keys(seatMap).filter((k) => k.startsWith(`${t.id}:`)).length}/${t.seats} seated` : ''} (double-click to rename)`}</title>
                     {shapeProps ? <rect {...shapeProps} /> : <circle r={f.w / 2} />}
                     <text
                       className="table-name"
                       dy="0.35em"
                       transform={`rotate(${-t.rotation})`}
                       // Shrink long names so they stay inside small tables.
-                      style={{ fontSize: Math.min(12, (Math.min(f.w, 90) * 0.9) / (t.name.length * 0.55)) }}
+                      style={{ fontSize: Math.max(7, Math.min(12, (Math.min(f.w, 90) * 0.9) / (t.name.length * 0.55))) }}
                     >
                       {t.name}
                     </text>
@@ -293,7 +321,7 @@ export default function FloorPlan({ tables, seatMap, selectedIds, onSelect, onMo
                 {Array.from({ length: t.seats }, (_, i) => {
                   const k = seatKey(t.id, i)
                   const { x, y } = seatPos(t, i)
-                  return <Seat key={k} k={k} x={x} y={y} guest={seatMap[k]} onUnseat={onUnseat} onInspect={openInspect} active={seatMap[k]?.id === activeGuestId} onSelectGuest={onActiveGuest} />
+                  return <Seat key={k} k={k} x={x} y={y} guest={seatMap[k]} onUnseat={onUnseat} onInspect={openInspect} onHover={onHoverSeat} active={seatMap[k]?.id === activeGuestId} onSelectGuest={onActiveGuest} />
                 })}
               </g>
             )
@@ -301,6 +329,9 @@ export default function FloorPlan({ tables, seatMap, selectedIds, onSelect, onMo
         {marquee && <rect className="marquee" {...marquee} />}
         </svg>
       </div>
+      {hover && !inspect && !dragging && (
+        <div className="seat-hover" style={{ left: hover.x, top: hover.top }}>{hover.name}</div>
+      )}
       {inspect && seatMap[inspect.key] && (() => {
         const g = seatMap[inspect.key]
         const tid = inspect.key.slice(0, inspect.key.lastIndexOf(':'))

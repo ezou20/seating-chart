@@ -40,12 +40,12 @@ body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: #222; }
 .table-body { cursor: move; }
 .table-body circle, .table-body rect { fill: #fff; stroke: #8d7b68; stroke-width: 2; }
 .table-body.selected circle, .table-body.selected rect { stroke: #2563eb; stroke-width: 3; }
-.table-name { text-anchor: middle; font-size: 15px; fill: #444; pointer-events: none; user-select: none; }
+.table-name { text-anchor: middle; font-size: 15px; fill: #333; font-weight: 600; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; pointer-events: none; user-select: none; }
 .seat { fill: #fff; stroke: #aaa; stroke-width: 1.5; }
 .seat.taken { fill: #bfe3c4; stroke: #4caf50; }
 .seat.over { fill: #bcd7ff; stroke: #2563eb; stroke-width: 3; }
 .seat-label { text-anchor: middle; font-size: 11px; font-weight: 600; fill: #1b4d20; pointer-events: none; user-select: none; }
-.drag-chip { background: #333; color: #fff; padding: 4px 10px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.3); cursor: grabbing; }
+.drag-chip { white-space: nowrap; width: max-content; background: #333; color: #fff; padding: 4px 10px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.3); cursor: grabbing; }
 
 /* ---- furniture palette + zoomable plan ---- */
 .toolbar-wrap { border-bottom: 1px solid #ddd; }
@@ -122,3 +122,23 @@ body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: #222; }
 .td-list { margin: 0; padding: 6px 10px 6px 30px; max-height: 150px; overflow-y: auto; border-top: 1px solid #eee; font-size: 13px; columns: 2; }
 .td-hint { margin: 0; padding: 6px 10px 8px; font-size: 11px; color: #999; }
 .seat.active { stroke: #2563eb; stroke-width: 3.5; } .active-chip { font-size: 13px; background: #e3efff; border-radius: 6px; padding: 4px 10px; }
+
+/* ---- drafts ---- */
+.modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 30; }
+.modal { background: #fff; border-radius: 10px; padding: 16px; width: min(480px, 92vw); max-height: 80vh; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; }
+.modal-head h2 { margin: 0; font-size: 18px; }
+.modal button { border: 1px solid #bbb; background: #fff; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.modal .danger { color: #b00020; border-color: #e0a0a8; }
+.modal .hint { color: #888; font-size: 12px; }
+.draft-new { display: flex; gap: 8px; }
+.draft-new input { flex: 1; padding: 5px 8px; border: 1px solid #bbb; border-radius: 6px; }
+.draft-filter { font-size: 12px; color: #555; }
+.draft-list { list-style: none; margin: 0; padding: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.draft-list li { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid #e3e3e3; border-radius: 8px; }
+.draft-info { flex: 1; min-width: 0; }
+.draft-info b { font-size: 13px; }
+.badge { margin-left: 6px; font-size: 10px; background: #eee; color: #666; border-radius: 4px; padding: 1px 5px; }
+.shape-ctl button.active { background: #e3efff; border-color: #2563eb; font-weight: 600; }
+
+.seat-hover { position: absolute; z-index: 4; transform: translate(-50%, calc(-100% - 8px)); background: #333; color: #fff; font-size: 12px; padding: 3px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none; }

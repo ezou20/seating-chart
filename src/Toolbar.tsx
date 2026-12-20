@@ -15,14 +15,16 @@ interface Props {
   acceptedUnseated: number
   onAdd: (type: FurnitureId) => void
   onChange: (id: string, patch: Partial<Table>) => void
+  onSwitchType: (id: string, type: FurnitureId) => void
   /** Deletes every selected table. */
   onDelete: () => void
   onClearSeating: () => void
+  onOpenDrafts: () => void
   onExportPdf: () => void
   saveState: SaveState
 }
 
-export default function Toolbar({ selected, selectedCount, activeName, used, totalSeats, seatedCount, acceptedCount, acceptedUnseated, onExportPdf, saveState, onAdd, onChange, onDelete, onClearSeating }: Props) {
+export default function Toolbar({ selected, selectedCount, activeName, used, totalSeats, seatedCount, acceptedCount, acceptedUnseated, onExportPdf, saveState, onAdd, onChange, onSwitchType, onDelete, onClearSeating, onOpenDrafts }: Props) {
   const cap = selected ? FURNITURE_BY_ID[selected.type].seats : 0
   return (
     <div className="toolbar-wrap">
@@ -58,17 +60,41 @@ export default function Toolbar({ selected, selectedCount, activeName, used, tot
           {totalSeats < acceptedCount && <> · need <b>{acceptedCount - totalSeats}</b> more seats</>}
         </span>
         <button onClick={onExportPdf} title="Opens the print dialog — choose “Save as PDF”">Export PDF</button>
+        <button onClick={onOpenDrafts} title="Save the plan as a draft, or go back to an earlier one">Drafts</button>
         <button onClick={onClearSeating}>Unseat everyone</button>
       </div>
       <div className="toolbar">
         {selected ? (
           <>
             <input
+              id="table-name-input"
               className="name-input"
+              onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && e.currentTarget.blur()}
               value={selected.name}
               onChange={(e) => onChange(selected.id, { name: e.target.value })}
               aria-label="Table name"
             />
+            {cap > 0 && selected.type !== 'sweetheart' && (
+              <span className="seats-ctl shape-ctl">
+                Shape
+                {FURNITURE.filter((f) => f.seats > 0 && f.id !== 'sweetheart').map((f) => {
+                  const left = f.available - (used[f.id] ?? 0)
+                  const current = f.id === selected.type
+                  return (
+                    <button
+                      key={f.id}
+                      className={current ? 'active' : ''}
+                      disabled={!current && left <= 0}
+                      onClick={() => onSwitchType(selected.id, f.id)}
+                      title={current ? 'Current type' : left > 0 ? `Switch to ${f.label} (seats up to ${f.seats}) — ${left} left` : `No ${f.label} left`}
+                    >
+                      {f.shape === 'round' ? '◯' : '▭'} {f.label}
+                      <span className="left">{current ? '' : `${left} left`}</span>
+                    </button>
+                  )
+                })}
+              </span>
+            )}
             {cap > 0 && (
               <span className="seats-ctl">
                 Seats

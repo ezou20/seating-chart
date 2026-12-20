@@ -12,6 +12,7 @@ interface Props {
   guest?: Guest
   onUnseat: (id: string) => void
   onInspect?: (key: string, el: Element) => void
+  onHover?: (guest: Guest | undefined, el: Element | null) => void
   /** Distinguishes the zoomed-in panel's copy of a seat from the one on the floor plan ("z"). */
   idPrefix?: string
   r?: number
@@ -21,7 +22,7 @@ interface Props {
 }
 
 /** A draggable (when occupied) and droppable seat. */
-export default function Seat({ k, x, y, guest, onUnseat, onInspect, idPrefix = '', r = SEAT_R, active, onSelectGuest }: Props) {
+export default function Seat({ k, x, y, guest, onUnseat, onInspect, onHover, idPrefix = '', r = SEAT_R, active, onSelectGuest }: Props) {
   const drop = useDroppable({ id: `${idPrefix}seat:${k}` })
   const drag = useDraggable({ id: `${idPrefix}seat-guest:${k}`, data: { guestId: guest?.id }, disabled: !guest })
   const down = useRef<{ x: number; y: number } | null>(null)
@@ -43,6 +44,8 @@ export default function Seat({ k, x, y, guest, onUnseat, onInspect, idPrefix = '
         onSelectGuest?.(guest.id)
         onInspect?.(k, e.currentTarget)
       }}
+      onPointerEnter={(e) => onHover?.(guest, e.currentTarget)}
+      onPointerLeave={() => onHover?.(undefined, null)}
       onDoubleClick={() => guest && onUnseat(guest.id)}
       style={{ touchAction: 'none', cursor: guest ? 'grab' : 'default', opacity: drag.isDragging ? 0.35 : 1, outline: 'none' }}
     >
@@ -52,7 +55,6 @@ export default function Seat({ k, x, y, guest, onUnseat, onInspect, idPrefix = '
         className={`seat${guest ? ' taken' : ''}${drop.isOver ? ' over' : ''}${active ? ' active' : ''}`}
       />
       {guest && <text className="seat-label" dy="0.35em">{initials(guest)}</text>}
-      <title>{guest ? `${guest.firstName} ${guest.lastName}` : 'Empty seat'}</title>
     </g>
   )
 }
